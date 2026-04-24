@@ -17,10 +17,20 @@ import sys
 import time
 from collections.abc import Callable
 
-# When run directly (Databricks notebook, `python generate_all.py`), make the
-# repo root importable so the absolute imports below resolve.
-_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-if _REPO_ROOT not in sys.path:
+# Make the repo root importable so the absolute imports below resolve.
+# Handles both regular Python execution (where __file__ is defined) and
+# Databricks serverless notebook execution (where it isn't — fall back to
+# the dbutils notebook-context API).
+_REPO_ROOT = None
+try:
+    _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+except NameError:
+    try:
+        _nb = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()  # noqa: F821
+        _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(_nb), "..", ".."))
+    except Exception:
+        pass
+if _REPO_ROOT and _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from data.generators import (
