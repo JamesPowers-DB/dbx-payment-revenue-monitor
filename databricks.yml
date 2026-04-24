@@ -9,15 +9,24 @@ variables:
   catalog:
     description: Unity Catalog name for this project
     default: payments_demo
+  schema_raw:
+    description: Raw data landing zone (volume + Delta-share tables)
+    default: raw_data
   schema_bronze:
-    description: Bronze schema
+    description: Bronze schema — ingestion with audit columns
     default: bronze
   schema_silver:
-    description: Silver schema
+    description: Silver schema — cleaned, deduplicated, per-source
     default: silver
   schema_gold:
-    description: Gold schema
+    description: Gold schema — joined detail tables for business users
     default: gold
+  schema_ml:
+    description: ML schema — feature tables and registered models
+    default: ml
+  raw_volume:
+    description: Managed volume name under the raw_data schema
+    default: files
 
 targets:
   prod:

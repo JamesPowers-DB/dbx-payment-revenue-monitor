@@ -1,14 +1,35 @@
 resources:
+  catalogs:
+    payments_demo:
+      name: ${var.catalog}
+      comment: NCR Voyix Payments demo — revenue forecasting + customer attrition
+
   schemas:
+    raw_data:
+      catalog_name: ${var.catalog}
+      name: ${var.schema_raw}
+      comment: Raw landing zone — files in the managed volume + Delta-shared inputs
     bronze:
       catalog_name: ${var.catalog}
       name: ${var.schema_bronze}
-      comment: Raw ingestion from source systems
+      comment: Streaming ingestion with audit columns, one-to-one with sources
     silver:
       catalog_name: ${var.catalog}
       name: ${var.schema_silver}
-      comment: Cleaned, deduplicated, joined data
+      comment: Cleaned, deduplicated, conformed — per source, no cross-source joins
     gold:
       catalog_name: ${var.catalog}
       name: ${var.schema_gold}
-      comment: Business-ready aggregates and metrics
+      comment: Denormalized detail tables joined across sources for business users
+    ml:
+      catalog_name: ${var.catalog}
+      name: ${var.schema_ml}
+      comment: ML feature tables and registered models (attrition risk)
+
+  volumes:
+    raw_files:
+      catalog_name: ${var.catalog}
+      schema_name: ${var.schema_raw}
+      name: ${var.raw_volume}
+      volume_type: MANAGED
+      comment: Landing zone for seed CSV + JSON files uploaded by data/upload_seed.sh

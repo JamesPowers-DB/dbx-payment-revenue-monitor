@@ -1,0 +1,25 @@
+resources:
+  pipelines:
+    payments_demo:
+      name: payments-demo-pipeline
+      catalog: ${var.catalog}
+      schema: ${var.schema_bronze}
+      serverless: true
+      continuous: false
+      development: false
+      photon: true
+      libraries:
+        - glob:
+            include: ../pipelines/bronze/*.sql
+        - glob:
+            include: ../pipelines/silver/*.sql
+        - glob:
+            include: ../pipelines/gold/*.sql
+      configuration:
+        # Referenced by the SQL files as ${catalog}, ${schema_bronze}, etc.
+        catalog: ${var.catalog}
+        schema_raw: ${var.schema_raw}
+        schema_bronze: ${var.schema_bronze}
+        schema_silver: ${var.schema_silver}
+        schema_gold: ${var.schema_gold}
+        raw_volume: ${var.raw_volume}
