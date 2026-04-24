@@ -15,6 +15,8 @@ Schema:
 from __future__ import annotations
 
 import calendar
+import os
+import sys
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -22,7 +24,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import config as C
+# Self-bootstrap: when run directly, make the repo root importable.
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from data.generators import config as C
 
 
 # ---------------------------------------------------------------------------

@@ -15,14 +15,22 @@ Archetype and segment shares come from config.ARCHETYPES / config.SEGMENTS.
 from __future__ import annotations
 
 import json
+import os
+import sys
 from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from . import config as C
-from ._names import NameFactory
+# Self-bootstrap: when run directly (notebook / `python generate_merchants.py`)
+# make the repo root importable so `data.generators.*` resolves.
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from data.generators import config as C
+from data.generators._names import NameFactory
 
 
 # ---------------------------------------------------------------------------

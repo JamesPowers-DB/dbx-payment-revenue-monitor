@@ -15,12 +15,19 @@ emits CSV locally; the bronze load step will materialize it as Delta.
 
 from __future__ import annotations
 
+import os
+import sys
 from datetime import date
 
 import numpy as np
 import pandas as pd
 
-from . import config as C
+# Self-bootstrap: when run directly, make the repo root importable.
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from data.generators import config as C
 
 
 # Human-readable category mapping for each industry segment detail.

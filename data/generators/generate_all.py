@@ -12,10 +12,18 @@ Order:
 
 from __future__ import annotations
 
+import os
+import sys
 import time
 from collections.abc import Callable
 
-from . import (
+# When run directly (Databricks notebook, `python generate_all.py`), make the
+# repo root importable so the absolute imports below resolve.
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from data.generators import (
     generate_batches,
     generate_gateway,
     generate_macro,

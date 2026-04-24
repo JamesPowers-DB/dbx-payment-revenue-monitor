@@ -1,6 +1,6 @@
 resources:
   pipelines:
-    payments_demo:
+    payments_demo_pipeline:
       name: payments-demo-pipeline
       catalog: ${var.catalog}
       schema: ${var.schema_bronze}
@@ -9,12 +9,47 @@ resources:
       development: false
       photon: true
       libraries:
-        - glob:
-            include: ../pipelines/bronze/*.sql
-        - glob:
-            include: ../pipelines/silver/*.sql
-        - glob:
-            include: ../pipelines/gold/*.sql
+        # bronze
+        - file:
+            path: ../pipelines/bronze/01_gateway_transactions.sql
+        - file:
+            path: ../pipelines/bronze/02_acquirer_settlements.sql
+        - file:
+            path: ../pipelines/bronze/03_merchant_batches.sql
+        - file:
+            path: ../pipelines/bronze/04_merchant_master.sql
+        - file:
+            path: ../pipelines/bronze/05_macro_indicators.sql
+        # silver
+        - file:
+            path: ../pipelines/silver/10_gateway_transactions.sql
+        - file:
+            path: ../pipelines/silver/11_acquirer_settlements.sql
+        - file:
+            path: ../pipelines/silver/12_merchant_batches.sql
+        - file:
+            path: ../pipelines/silver/13_merchant_master.sql
+        - file:
+            path: ../pipelines/silver/14_macro_indicators.sql
+        # gold
+        - file:
+            path: ../pipelines/gold/20_settled_transactions.sql
+        - file:
+            path: ../pipelines/gold/21_transaction_attempts.sql
+        - file:
+            path: ../pipelines/gold/22_merchant_batches.sql
+        - file:
+            path: ../pipelines/gold/23_daily_merchant_volume.sql
+        - file:
+            path: ../pipelines/gold/24_customer_health_metrics.sql
+        - file:
+            path: ../pipelines/gold/25_volume_anomalies.sql
+        - file:
+            path: ../pipelines/gold/26_merchant_profile.sql
+        - file:
+            path: ../pipelines/gold/27_macro_indicators.sql
+        - file:
+            path: ../pipelines/gold/28_revenue_forecast.sql
       configuration:
         # Referenced by the SQL files as ${catalog}, ${schema_bronze}, etc.
         catalog: ${var.catalog}
