@@ -1,0 +1,27 @@
+bundle:
+  name: dbx-payment-revenue-monitor
+
+include:
+  - resources/*.yml
+  - jobs/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog name for this project
+    default: payments_demo
+  schema_bronze:
+    description: Bronze schema
+    default: bronze
+  schema_silver:
+    description: Silver schema
+    default: silver
+  schema_gold:
+    description: Gold schema
+    default: gold
+
+targets:
+  prod:
+    mode: production
+    workspace:
+      host: https://e2-demo-field-eng.cloud.databricks.com
+      profile: DEFAULT

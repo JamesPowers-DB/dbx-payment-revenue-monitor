@@ -1,0 +1,14 @@
+resources:
+  schemas:
+    bronze:
+      catalog_name: ${var.catalog}
+      name: ${var.schema_bronze}
+      comment: Raw ingestion from source systems
+    silver:
+      catalog_name: ${var.catalog}
+      name: ${var.schema_silver}
+      comment: Cleaned, deduplicated, joined data
+    gold:
+      catalog_name: ${var.catalog}
+      name: ${var.schema_gold}
+      comment: Business-ready aggregates and metrics
