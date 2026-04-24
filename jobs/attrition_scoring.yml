@@ -1,0 +1,37 @@
+resources:
+  jobs:
+    attrition_scoring:
+      name: payments-demo-attrition-scoring
+      description: >
+        Daily pipeline that refreshes the attrition-risk feature tables, retrains the
+        Champion model, and writes per-merchant risk scores to gold.attrition_risk_scores.
+        For production, separate the training task onto a weekly cadence — kept inline
+        here so a single run produces a complete demo state.
+      schedule:
+        quartz_cron_expression: 0 30 6 * * ?
+        timezone_id: America/New_York
+        pause_status: UNPAUSED
+      max_concurrent_runs: 1
+      email_notifications: {}
+      tasks:
+        - task_key: feature_engineering
+          notebook_task:
+            notebook_path: ../ml/notebooks/01_feature_engineering.py
+            source: WORKSPACE
+
+        - task_key: train
+          depends_on:
+            - task_key: feature_engineering
+          notebook_task:
+            notebook_path: ../ml/notebooks/02_train_model.py
+            source: WORKSPACE
+
+        - task_key: batch_inference
+          depends_on:
+            - task_key: train
+          notebook_task:
+            notebook_path: ../ml/notebooks/03_batch_inference.py
+            source: WORKSPACE
+
+      queue:
+        enabled: true
