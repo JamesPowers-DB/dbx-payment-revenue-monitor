@@ -1,6 +1,11 @@
 """Forecast overview — summary + monthly history + forecast + macro overlay.
 
 All heavy lifting is pushed to SQL so the app stays a thin routing layer.
+
+History + summary read from `daily_merchant_volume` joined to `merchant_profile`
+rather than `customer_health_metrics`. The health-metrics table is per-day-dense
+(zero-filled across the full 24-month window) and does not surface
+`ncr_net_revenue`; the volume table is sparse, smaller, and has both columns.
 """
 
 from __future__ import annotations
@@ -15,21 +20,25 @@ router = APIRouter()
 
 @router.get("/forecast/overview")
 def overview() -> dict:
-    # Historical monthly totals (aggregate + per segment)
+    # Historical monthly totals — per-segment rows. Aggregate ("all") rows are
+    # supplied by the forecast table, which already unions history + forecast.
     history = execute(
         f"""
         SELECT
-          date_trunc('MONTH', activity_date)::DATE AS revenue_month,
-          industry_segment,
-          SUM(gross_volume)                         AS gross_volume,
-          SUM(ncr_net_revenue)                      AS ncr_net_revenue
-        FROM {GOLD}.customer_health_metrics
+          date_trunc('MONTH', v.activity_date)::DATE AS revenue_month,
+          m.industry_segment,
+          SUM(v.gross_volume)                         AS gross_volume,
+          SUM(v.ncr_net_revenue)                      AS ncr_net_revenue
+        FROM {GOLD}.daily_merchant_volume v
+          JOIN {GOLD}.merchant_profile m USING (merchant_id)
         GROUP BY 1, 2
         ORDER BY revenue_month, industry_segment
         """
     )
 
-    # Forecast (materialized by the pipeline via AI_FORECAST)
+    # Forecast (materialized by the pipeline via AI_FORECAST). The table holds
+    # both history (is_history = true) and forecast (is_history = false) rows
+    # at month × segment grain (segment includes 'all' for the aggregate).
     forecast = execute(
         f"""
         SELECT
@@ -62,24 +71,24 @@ def overview() -> dict:
     )
 
     # Summary — MTD vs prior month vs YoY, plus projected month-end for the
-    # aggregate forecast (pull the current-month row from revenue_forecast).
+    # aggregate forecast (current-month forecast row from revenue_forecast).
     summary = execute(
         f"""
         WITH
         cur AS (
           SELECT SUM(gross_volume) AS mtd_volume
-          FROM {GOLD}.customer_health_metrics
+          FROM {GOLD}.daily_merchant_volume
           WHERE activity_date >= date_trunc('MONTH', current_date())
         ),
         prior AS (
           SELECT SUM(gross_volume) AS prior_month_volume
-          FROM {GOLD}.customer_health_metrics
+          FROM {GOLD}.daily_merchant_volume
           WHERE activity_date BETWEEN date_trunc('MONTH', add_months(current_date(), -1))
                                AND    last_day(add_months(current_date(), -1))
         ),
         same_month_prior_year AS (
           SELECT SUM(gross_volume) AS prior_year_volume
-          FROM {GOLD}.customer_health_metrics
+          FROM {GOLD}.daily_merchant_volume
           WHERE activity_date BETWEEN date_trunc('MONTH', add_months(current_date(), -12))
                                AND    last_day(add_months(current_date(), -12))
         ),
@@ -89,7 +98,8 @@ def overview() -> dict:
             forecast_lower_bound   AS projected_month_end_lower,
             forecast_upper_bound   AS projected_month_end_upper
           FROM {GOLD}.revenue_forecast
-          WHERE industry_segment = 'all'
+          WHERE is_history = false
+            AND industry_segment = 'all'
             AND revenue_month = date_trunc('MONTH', current_date())::DATE
           LIMIT 1
         )

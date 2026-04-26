@@ -7,6 +7,7 @@ than client-side string formatting — safer and pipeline-friendly.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Iterable
 
 from databricks.sdk.service.sql import StatementParameterListItem, StatementState
@@ -42,6 +43,7 @@ def execute(sql: str, params: dict[str, Any] | None = None) -> list[dict[str, An
     # Poll until terminal if the statement kept running past wait_timeout.
     statement_id = response.statement_id
     while response.status and response.status.state in (StatementState.PENDING, StatementState.RUNNING):
+        time.sleep(0.5)
         response = w.statement_execution.get_statement(statement_id)
 
     state = response.status.state if response.status else None

@@ -11,13 +11,16 @@ import type { MoversResponse, OverviewResponse } from "../types";
 
 export default function ForecastExplorer() {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
   const [movers, setMovers] = useState<MoversResponse | null>(null);
   const [segment, setSegment] = useState<string>("all");
   const [showMacro, setShowMacro] = useState<boolean>(false);
   const [scenarioPct, setScenarioPct] = useState<number>(0);
 
   useEffect(() => {
-    fetchOverview().then(setOverview).catch(() => setOverview(null));
+    fetchOverview()
+      .then((r) => { setOverview(r); setOverviewError(null); })
+      .catch((e) => { setOverview(null); setOverviewError(String(e)); });
     fetchMovers(10).then(setMovers).catch(() => setMovers(null));
   }, []);
 
@@ -67,6 +70,8 @@ export default function ForecastExplorer() {
                 width={1500}
                 height={380}
               />
+            ) : overviewError ? (
+              <div className="loading">Failed to load forecast: {overviewError}</div>
             ) : (
               <div className="loading">Loading forecast…</div>
             )}
@@ -83,6 +88,8 @@ export default function ForecastExplorer() {
                 forecast={overview.forecast}
                 scenarioPct={scenarioPct}
               />
+            ) : overviewError ? (
+              <div className="loading">Failed to load: {overviewError}</div>
             ) : (
               <div className="loading">Loading…</div>
             )}
