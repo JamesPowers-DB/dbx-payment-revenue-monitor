@@ -62,12 +62,13 @@ labeled AS (
          THEN w.gross_volume_30d / w.gross_volume_prior_30d END         AS volume_ratio_30d,
     CASE WHEN w.gross_volume_30d > 0
          THEN w.held_batches_14d / 14.0 END                             AS daily_hold_rate_14d,
-    -- Label: closed within 90 days of snapshot
-    CAST(
+    -- Label: closed within 90 days of snapshot. COALESCE protects against
+    -- three-valued-logic edge cases producing NULL when closure_date is NULL.
+    COALESCE(CAST(
       m.closure_date IS NOT NULL
       AND m.closure_date > w.activity_date
       AND m.closure_date <= DATE_ADD(w.activity_date, {LABEL_HORIZON_DAYS})
-    AS INT)                                                             AS label_closed_90d
+    AS INT), 0)                                                         AS label_closed_90d
   FROM weekly_snapshots w
   JOIN {GOLD}.merchant_profile m USING (merchant_id)
   WHERE
@@ -128,7 +129,7 @@ SELECT
   l.held_batches_14d / 14.0                                     AS daily_hold_rate_14d,
   m.legal_name,
   m.dba_name,
-  m.merchant_state,
+  m.state AS merchant_state,
   m.contract_end_date,
   m.liquidated_damages_amount
 FROM latest l

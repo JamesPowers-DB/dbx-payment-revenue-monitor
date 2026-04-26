@@ -34,7 +34,11 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 CATALOG = "payments_demo"
 ML_SCHEMA = f"{CATALOG}.ml"
 MODEL_NAME = f"{ML_SCHEMA}.attrition_risk"
-EXPERIMENT_NAME = "/Shared/payments_demo/attrition_risk"
+
+# Anchor the experiment under the running user's home folder so it works in any
+# workspace without requiring a pre-created /Shared/payments_demo/ directory.
+_current_user = spark.sql("SELECT current_user()").collect()[0][0]
+EXPERIMENT_NAME = f"/Users/{_current_user}/demos/payments_demo/models/attrition_risk"
 
 mlflow.set_registry_uri("databricks-uc")
 mlflow.set_experiment(EXPERIMENT_NAME)
@@ -70,7 +74,22 @@ LABEL_COL = "label_closed_90d"
 # COMMAND ----------
 
 df = spark.table(f"{ML_SCHEMA}.attrition_features_train").toPandas()
-print(f"Rows: {len(df):,}   positive rate: {df[LABEL_COL].mean():.4f}")
+print(f"Rows loaded: {len(df):,}")
+
+# Spark DECIMAL → pandas object (Decimal); MLflow JSON-serialization of the
+# input_example chokes on those. Cast numeric features to float up front.
+for col in NUMERIC_FEATURES:
+    df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
+
+# Drop rows with a missing label — features can be imputed by the pipeline,
+# but a NaN target breaks any classifier.
+n_pre = len(df)
+df = df.dropna(subset=[LABEL_COL]).copy()
+df[LABEL_COL] = df[LABEL_COL].astype(int)
+n_dropped = n_pre - len(df)
+if n_dropped:
+    print(f"Dropped {n_dropped:,} rows with NaN {LABEL_COL}")
+print(f"Rows after clean: {len(df):,}   positive rate: {df[LABEL_COL].mean():.4f}")
 
 # Time-based split
 df = df.sort_values("snapshot_date").reset_index(drop=True)
@@ -213,7 +232,7 @@ with mlflow.start_run(run_name="attrition_gbm") as run:
     gbm_run_id = run.info.run_id
 
 print(f"GBM test AUC:       {gbm_test_auc:.4f}")
-print(f"Registered as:      {model_info.registered_model_version.name} v{model_info.registered_model_version.version}")
+print(f"Registered as:      {MODEL_NAME} v{model_info.registered_model_version}")
 
 display(fi.head(10))
 
@@ -226,7 +245,7 @@ display(fi.head(10))
 from mlflow import MlflowClient
 
 client = MlflowClient()
-version = model_info.registered_model_version.version
+version = model_info.registered_model_version
 client.set_registered_model_alias(
     name=MODEL_NAME,
     alias="Champion",
