@@ -49,11 +49,43 @@ def execute(sql: str, params: dict[str, Any] | None = None) -> list[dict[str, An
         raise RuntimeError(f"SQL failed ({state}): {err}")
 
     schema = response.manifest.schema if response.manifest else None
-    columns: list[str] = [c.name for c in (schema.columns if schema else [])]
+    schema_cols = schema.columns if schema else []
+    columns: list[str] = [c.name for c in schema_cols]
+    type_names: list[str] = [str(c.type_name) if c.type_name else "" for c in schema_cols]
     rows: list[dict[str, Any]] = []
     data_array: Iterable[list[str]] = []
     if response.result and response.result.data_array:
         data_array = response.result.data_array
     for row in data_array:
-        rows.append({col: val for col, val in zip(columns, row)})
+        rows.append(
+            {col: _coerce(val, t) for col, val, t in zip(columns, row, type_names)}
+        )
     return rows
+
+
+_INT_TYPES = {"BYTE", "SHORT", "INT", "LONG"}
+_FLOAT_TYPES = {"FLOAT", "DOUBLE", "DECIMAL"}
+
+
+def _coerce(value: Any, type_name: str) -> Any:
+    """Cast string values from the Statement Execution API to native Python types.
+
+    The API returns every cell as a JSON string regardless of column type; the
+    frontend then crashes when number formatters meet a string. Cast here.
+    """
+    if value is None:
+        return None
+    t = type_name.split(".")[-1].upper()
+    if t in _INT_TYPES:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return value
+    if t in _FLOAT_TYPES:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return value
+    if t == "BOOLEAN":
+        return value in (True, "true", "TRUE", "True", 1, "1")
+    return value

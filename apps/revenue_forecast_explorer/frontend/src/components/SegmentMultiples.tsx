@@ -1,4 +1,4 @@
-import { extent, max } from "d3-array";
+import { extent } from "d3-array";
 import { scaleLinear, scaleTime } from "d3-scale";
 import { area as d3Area, line as d3Line, curveMonotoneX } from "d3-shape";
 import { useMemo } from "react";

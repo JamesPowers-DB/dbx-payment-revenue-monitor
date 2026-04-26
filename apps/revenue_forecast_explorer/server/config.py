@@ -9,11 +9,13 @@ from databricks.sdk import WorkspaceClient
 
 IS_DATABRICKS_APP = bool(os.environ.get("DATABRICKS_APP_NAME"))
 
+# Unity Catalog targets — pipeline tables + ML outputs.
 CATALOG = os.environ.get("PAYMENTS_CATALOG", "payments_demo")
 GOLD = f"{CATALOG}.gold"
 
 
 def get_workspace_client() -> WorkspaceClient:
+    """Authenticated WorkspaceClient for the current environment."""
     if IS_DATABRICKS_APP:
         return WorkspaceClient()
     profile = os.environ.get("DATABRICKS_PROFILE", "DEFAULT")
@@ -21,10 +23,18 @@ def get_workspace_client() -> WorkspaceClient:
 
 
 def get_warehouse_id() -> str:
+    """SQL warehouse id used for all statement execution.
+
+    In a deployed Databricks App this is auto-injected by the runtime from the
+    `warehouse` resource declared in app.yaml (`valueFrom: warehouse`).
+    Locally, export DATABRICKS_WAREHOUSE_ID before running uvicorn.
+    """
     wh = os.environ.get("DATABRICKS_WAREHOUSE_ID")
     if not wh:
         raise RuntimeError(
-            "DATABRICKS_WAREHOUSE_ID is required. Set it locally via env var, "
-            "or attach a SQL warehouse resource in the Databricks App."
+            "DATABRICKS_WAREHOUSE_ID is not set. "
+            "Locally: `export DATABRICKS_WAREHOUSE_ID=<id>`. "
+            "In Databricks Apps: confirm app.yaml declares a `warehouse` resource "
+            "with `valueFrom: warehouse` on this env var."
         )
     return wh

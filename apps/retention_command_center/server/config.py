@@ -28,11 +28,18 @@ def get_workspace_client() -> WorkspaceClient:
 
 
 def get_warehouse_id() -> str:
-    """SQL warehouse id used for all statement execution."""
+    """SQL warehouse id used for all statement execution.
+
+    In a deployed Databricks App this is auto-injected by the runtime from the
+    `warehouse` resource declared in app.yaml (`valueFrom: warehouse`).
+    Locally, export DATABRICKS_WAREHOUSE_ID before running uvicorn.
+    """
     wh = os.environ.get("DATABRICKS_WAREHOUSE_ID")
     if not wh:
         raise RuntimeError(
-            "DATABRICKS_WAREHOUSE_ID is required. Set it locally via env var, "
-            "or attach a SQL warehouse resource in the Databricks App."
+            "DATABRICKS_WAREHOUSE_ID is not set. "
+            "Locally: `export DATABRICKS_WAREHOUSE_ID=<id>`. "
+            "In Databricks Apps: confirm app.yaml declares a `warehouse` resource "
+            "with `valueFrom: warehouse` on this env var."
         )
     return wh

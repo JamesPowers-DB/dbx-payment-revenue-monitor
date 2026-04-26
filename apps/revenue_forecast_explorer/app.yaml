@@ -9,5 +9,5 @@ command:
   - "8000"
 
 env:
-  - name: PAYMENTS_CATALOG
-    value: payments_demo
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: warehouse
