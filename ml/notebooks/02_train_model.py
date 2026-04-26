@@ -25,11 +25,13 @@ from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     average_precision_score,
+    brier_score_loss,
     precision_recall_fscore_support,
     roc_auc_score,
 )
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.utils.class_weight import compute_sample_weight
 
 CATALOG = "payments_demo"
 ML_SCHEMA = f"{CATALOG}.ml"
@@ -134,6 +136,11 @@ def evaluate(pipe, X, y, label: str) -> dict:
     metrics = {
         f"{label}_auc": float(roc_auc_score(y, proba)),
         f"{label}_avg_precision": float(average_precision_score(y, proba)),
+        f"{label}_brier": float(brier_score_loss(y, proba)),
+        f"{label}_proba_p10": float(np.quantile(proba, 0.10)),
+        f"{label}_proba_p50": float(np.quantile(proba, 0.50)),
+        f"{label}_proba_p90": float(np.quantile(proba, 0.90)),
+        f"{label}_share_extreme": float(((proba < 0.05) | (proba > 0.95)).mean()),
         f"{label}_precision_0.5": float(prec),
         f"{label}_recall_0.5": float(rec),
         f"{label}_f1_0.5": float(f1),
@@ -181,22 +188,52 @@ print(f"Logistic test AUC: {logreg_test_auc:.4f}")
 
 # COMMAND ----------
 # MAGIC %md
-# MAGIC ## Gradient boosted classifier
+# MAGIC ## Gradient boosted classifier — class-weighted, uncalibrated
+# MAGIC
+# MAGIC Iteration history on this notebook:
+# MAGIC
+# MAGIC 1. **Vanilla GBM (200 trees, depth 4)** — produced bimodal probability
+# MAGIC    distribution pinned at 0/1. Polarized strip plot.
+# MAGIC 2. **GBM + isotonic calibration (cv=3)** — broke the 0/1 pinning but
+# MAGIC    introduced step-function plateaus (cohorts of merchants stacked at
+# MAGIC    identical calibrated values, e.g. 18 at exactly 0.76).
+# MAGIC 3. **GBM + sigmoid calibration (cv=3)** — smooth distribution with good
+# MAGIC    middle-population variability, but capped the high-risk tail at ~0.53
+# MAGIC    because even the highest-signal merchants only close at ~50% within
+# MAGIC    90 days, and Platt scaling can't map past empirical closure rates.
+# MAGIC 4. **Current: class-weighted GBM, no calibration.** Mild positive-class
+# MAGIC    upweighting (5×, not full balanced ~19×) makes the model more
+# MAGIC    confident on positives, so raw probabilities span ~0–0.95 with a
+# MAGIC    visible high-risk tail. We pay for this by giving up strict
+# MAGIC    calibration (a 0.8 score doesn't literally mean 80% closure rate),
+# MAGIC    but in practice the score is still monotonic with closure
+# MAGIC    likelihood — useful for ranking and tier-based action workflows.
+# MAGIC
+# MAGIC Capacity stays at n_estimators=120, max_depth=3, learning_rate=0.05 —
+# MAGIC enough signal, regularized enough that the middle of the distribution
+# MAGIC stays smooth.
 
 # COMMAND ----------
 
-with mlflow.start_run(run_name="attrition_gbm") as run:
+# Mild positive-class upweighting. Full "balanced" (~19× with 5% positive
+# rate) overfits to positives and pushes everyone toward the high end.
+# 5× expands the tail without flattening the middle.
+SAMPLE_WEIGHT = {0: 1.0, 1: 5.0}
+
+with mlflow.start_run(run_name="attrition_gbm_weighted") as run:
+    sample_weights = compute_sample_weight(SAMPLE_WEIGHT, y_train)
+
     pipe = Pipeline([
         ("pre", make_preprocessor()),
         ("clf", GradientBoostingClassifier(
-            n_estimators=200,
-            max_depth=4,
-            learning_rate=0.08,
+            n_estimators=120,
+            max_depth=3,
+            learning_rate=0.05,
             subsample=0.9,
             random_state=42,
         )),
     ])
-    pipe.fit(X_train, y_train)
+    pipe.fit(X_train, y_train, clf__sample_weight=sample_weights)
 
     metrics = {**evaluate(pipe, X_train, y_train, "train"),
                **evaluate(pipe, X_test,  y_test,  "test")}
@@ -210,11 +247,14 @@ with mlflow.start_run(run_name="attrition_gbm") as run:
     mlflow.log_table(fi, "feature_importance.json")
 
     mlflow.log_params({
-        "model": "gradient_boosting",
-        "n_estimators": 200,
-        "max_depth": 4,
-        "learning_rate": 0.08,
+        "model": "gradient_boosting_weighted",
+        "n_estimators": 120,
+        "max_depth": 3,
+        "learning_rate": 0.05,
         "subsample": 0.9,
+        "sample_weight_neg": SAMPLE_WEIGHT[0],
+        "sample_weight_pos": SAMPLE_WEIGHT[1],
+        "calibration": "none",
         "n_train": len(X_train),
         "n_test": len(X_test),
     })
@@ -256,8 +296,13 @@ client.update_model_version(
     name=MODEL_NAME,
     version=version,
     description=(
-        f"Gradient boosted attrition classifier. Test AUC {gbm_test_auc:.4f}. "
-        f"Trained on {len(X_train):,} weekly snapshots with a 90-day label horizon."
+        f"Class-weighted gradient boosted attrition classifier (5x positive). "
+        f"Test AUC {gbm_test_auc:.4f}. "
+        f"Trained on {len(X_train):,} weekly snapshots with a 90-day label horizon. "
+        f"Uncalibrated — probabilities are model-native; high-risk tail extends "
+        f"to ~0.95 with smooth middle-of-population variability. "
+        f"Use for ranking + tier-based actions; not strictly interpretable as "
+        f"empirical closure rate."
     ),
 )
 
