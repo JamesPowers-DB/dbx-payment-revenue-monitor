@@ -14,11 +14,12 @@ TBLPROPERTIES ('quality' = 'gold')
 AS
 WITH monthly AS (
   SELECT
-    date_trunc('MONTH', activity_date)::DATE AS revenue_month,
-    industry_segment,
-    SUM(gross_volume)                        AS gross_volume,
-    SUM(ncr_net_revenue)                     AS ncr_net_revenue
-  FROM gold.customer_health_metrics
+    date_trunc('MONTH', v.activity_date)::DATE AS revenue_month,
+    m.industry_segment,
+    SUM(v.gross_volume)                        AS gross_volume,
+    SUM(v.ncr_net_revenue)                     AS ncr_net_revenue
+  FROM gold.daily_merchant_volume v
+    JOIN silver.merchant_master m USING (merchant_id)
   GROUP BY 1, 2
 ),
 aggregate AS (
@@ -39,17 +40,17 @@ forecast AS (
   SELECT *
   FROM AI_FORECAST(
     TABLE(history),
-    horizon     => '3 months',
+    horizon     => (SELECT MAX(revenue_month) + INTERVAL 3 MONTHS FROM history),
     time_col    => 'revenue_month',
     value_col   => 'gross_volume',
     group_col   => ARRAY('industry_segment'),
-    parameters  => '{"prediction_interval_width": 0.90}'
+    prediction_interval_width => 0.90
   )
 )
 SELECT
   revenue_month,
   industry_segment,
-  gross_volume                           AS forecast_gross_volume,
+  gross_volume_forecast                  AS forecast_gross_volume,
   gross_volume_lower                     AS forecast_lower_bound,
   gross_volume_upper                     AS forecast_upper_bound,
   false                                  AS is_history
