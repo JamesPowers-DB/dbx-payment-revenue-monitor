@@ -1,0 +1,28 @@
+resources:
+  apps:
+    retention-command-center:
+      name: 'retention-command-center'
+      description: 'A command center for retention operations'
+      source_code_path: ../apps/retention_command_center
+      config:
+        env:
+          - name: PAYMENTS_CATALOG
+            value: ${var.catalog}
+      resources:
+        - name: 'warehouse'
+          sql_warehouse:
+            id: 4b9b953939869799
+            permission: CAN_USE
+    revenue-forecast-explorer:
+      name: 'revenue-forecast-explorer'
+      description: 'An explorer for revenue forecast data'
+      source_code_path: ../apps/revenue_forecast_explorer
+      config:
+        env:
+          - name: PAYMENTS_CATALOG
+            value: ${var.catalog}
+      resources:
+        - name: 'warehouse'
+          sql_warehouse:
+            id: 4b9b953939869799
+            permission: CAN_USE

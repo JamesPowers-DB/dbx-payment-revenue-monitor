@@ -5,6 +5,10 @@ include:
   - resources/*.yml
   - jobs/*.yml
 
+sync:
+  include:
+    - apps/*/frontend/dist/**
+
 variables:
   catalog:
     description: Unity Catalog name for this project
