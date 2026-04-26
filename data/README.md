@@ -1,5 +1,10 @@
 # Seed data generators
 
+**Local-only.** This package generates ~4 GB of seed data on your laptop, then
+`./data/upload_seed.sh` pushes it into the Unity Catalog volume. It is not
+designed to run inside a Databricks notebook — uses regular Python relative
+imports and writes to the local filesystem.
+
 Generates the mock source datasets that feed the NCR Voyix payments demo:
 
 | Source | Format | Output | Rows (approx) |
@@ -63,9 +68,27 @@ ticket, trend, volatility) from the merchant generator to the downstream
 gateway/batch generators. It is **not** ingested into bronze and can be
 regenerated at any time.
 
-## Next step
+## Next step — upload to Unity Catalog
 
-Upload the generated files into Unity Catalog managed volumes in
-`payments_demo.raw_data` per the project's bronze ingestion design. Macro
-indicators land as a Delta table (to simulate a Delta Sharing feed);
-everything else lands as files in a volume and is picked up by Auto Loader.
+```bash
+./data/upload_seed.sh
+```
+
+This pushes the generated files into the managed volume at
+`/Volumes/payments_demo/raw_data/files/` and materializes
+`payments_demo.raw_data.macro_indicators` as a Delta table (simulating a
+Delta Sharing feed). The Lakeflow Pipeline picks them up from there via Auto
+Loader; nothing else needs to touch the local files.
+
+## Why local-only?
+
+Running these generators locally is faster (~3 min wall clock) and simpler
+than provisioning a notebook environment, configuring `sys.path`, and dealing
+with `__file__` not being defined under serverless. The tradeoff is the
+`upload_seed.sh` step, which uses the Databricks CLI to push CSVs to the
+volume — a single command that takes a few minutes for 4 GB.
+
+If you ever need to regenerate seed data inline in a workspace (e.g., to
+tweak archetypes during a live demo), the generators in this package are not
+the right tool — write a small Spark-native version that targets the volume
+directly.

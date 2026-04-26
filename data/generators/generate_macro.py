@@ -15,27 +15,12 @@ emits CSV locally; the bronze load step will materialize it as Delta.
 
 from __future__ import annotations
 
-import os
-import sys
 from datetime import date
 
 import numpy as np
 import pandas as pd
 
-# Self-bootstrap: handles regular execution and Databricks notebook context.
-_REPO_ROOT = None
-try:
-    _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-except NameError:
-    try:
-        _nb = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()  # noqa: F821
-        _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(_nb), "..", ".."))
-    except Exception:
-        pass
-if _REPO_ROOT and _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
-
-from data.generators import config as C
+from . import config as C
 
 
 # Human-readable category mapping for each industry segment detail.

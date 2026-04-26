@@ -1,5 +1,8 @@
 """Run every seed data generator in dependency order.
 
+This package is designed to run locally — it produces ~4 GB of CSV / JSON / Parquet
+under `data/seed/` which is then uploaded to Unity Catalog via `data/upload_seed.sh`.
+
     python -m data.generators.generate_all
 
 Order:
@@ -12,28 +15,10 @@ Order:
 
 from __future__ import annotations
 
-import os
-import sys
 import time
 from collections.abc import Callable
 
-# Make the repo root importable so the absolute imports below resolve.
-# Handles both regular Python execution (where __file__ is defined) and
-# Databricks serverless notebook execution (where it isn't — fall back to
-# the dbutils notebook-context API).
-_REPO_ROOT = None
-try:
-    _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-except NameError:
-    try:
-        _nb = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()  # noqa: F821
-        _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(_nb), "..", ".."))
-    except Exception:
-        pass
-if _REPO_ROOT and _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
-
-from data.generators import (
+from . import (
     generate_batches,
     generate_gateway,
     generate_macro,
