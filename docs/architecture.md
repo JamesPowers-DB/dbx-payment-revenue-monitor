@@ -186,11 +186,16 @@ Three notebooks chained as a daily job:
   attaches up to 3 rule-based risk reasons per row, writes
   `gold.attrition_risk_scores`.
 
-The calibration step matters: raw GBM probabilities cluster at 0/1, which
-makes the Retention app's strip plot look polarized and obscures the
-middle of the population. Isotonic calibration spreads them so a 0.6
-score is interpretable as ~60% closure likelihood, not just "ranks higher
-than 0.5."
+The model is tuned for distribution shape, not strict calibration. Raw
+unweighted GBM produces 0/1-pinned probabilities; isotonic calibration
+introduces step-function plateaus; sigmoid (Platt) calibration produces a
+smooth distribution but caps the high-risk tail at the empirical closure
+rate (~0.5 with this synthetic data). Final choice: **class-weighted GBM
+without calibration** — 5× upweighting on the positive class makes the
+model more confident on positives so probabilities span ~0–0.95, with
+regularization (max_depth=3, lr=0.05) keeping the middle smooth. Score is
+monotonic with closure likelihood — used for ranking and tier-based
+actions, not as a strict empirical rate.
 
 ### 7. Dashboards (`dashboards/_build/`)
 One unified Lakeview dashboard, narrative shape: top-line metric →

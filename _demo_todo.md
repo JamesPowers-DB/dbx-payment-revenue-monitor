@@ -1,90 +1,168 @@
-# Demo TODO — Active Work
+# NCR Voyix Payments Demo — Build State
 
-Short-horizon working task list. For the full build plan see `_demo_build_tasks.md`.
+Working task list. For the overall plan + customer context see `_demo_build_tasks.md`.
 
-## Completed — Raw data generation (Phase 1)
+**Target workspace:** `e2-demo-field-eng.cloud.databricks.com` (profile `DEFAULT`)
+**Catalog:** `payments_demo`
+**Principle:** Spark SQL first; PySpark only when SQL can't express it (ML features).
 
-All 5 generators live under `data/generators/`. Runner: `python -m data.generators.generate_all`.
-Full regeneration ~3 min, ~4 GB output under `data/seed/` (gitignored).
+---
 
-### Source 1: Gateway Transactions — **done**
-- Schema: transaction_id, transaction_token, merchant_id, timestamp_utc, amount, card_present_flag, auth_response_code, batch_id, mcc_code
-- Daily-rate model: Poisson with mean = base × growth × seasonal × weekend × macro × lifecycle × noise
-- Output: `data/seed/gateway_transactions/YYYY-MM.csv` × 25 months, ~16.4M rows
+## 1. What's been built ✅
 
-### Source 2: Acquirer Clearing & Settlement — **done**
-- Schema: settlement_id, transaction_token, merchant_id, settlement_date, card_network, gross_amount, interchange_fee, network_fee, net_funded_amount
-- Only approved gateway txns settle; T+1 business day; interchange 1.8% + $0.12 with ±15% jitter, network 0.14%
-- Output: `data/seed/acquirer_settlements/YYYY-MM.csv`, ~15.7M rows
+### Phase 1 — Synthetic data generation (done)
+500 merchants × 9 archetypes, 16.4M gateway txns, 15.7M settlements, 337k
+batches (127 held), 24 months of macro indicators with a Feb–Jun 2025
+divergence window. Generators in `data/generators/`. Smoke-tested:
+0 orphan merchants, 100% settlement-token match, declining-at-risk cohort
+shows usable ~−52% recent-vs-prior signal.
 
-### Source 3: Merchant Master / Contracts — **done**
-- 500 merchants across 9 archetypes × 7 industry segments
-- 475 active / 25 churned; contracts auto-renewed past the as-of date
-- Output: `data/seed/merchant_master/merchants.json`
-- Internal companion: `_merchant_behavior.parquet` (archetype baselines for downstream generators)
+### Phase 2 — Pipelines (done)
+- `databricks.yml` + `resources/{catalog,pipeline}.yml` for DAB.
+- `data/upload_seed.sh` lands seed files in `payments_demo.raw_data.files`.
+- 5 bronze + 5 silver + 9 gold SQL files. EXPECT constraints in silver.
+- Gold publishes the CP↔Acquiring join (`settled_transactions`),
+  rolling health metrics with Daniel's 10/20% alert tiers, the
+  `merchant_profile` master, and an `AI_FORECAST()` materialization.
 
-### Source 4: Daily Merchant Batches — **done**
-- Schema: batch_id, merchant_id, batch_date, transaction_count, approved_transaction_count, gross_amount, net_funded_amount, hold_status
-- Aggregated from gateway; at-risk cohort gets ~10% held batches in the trailing 30 days
-- Output: `data/seed/merchant_batches/YYYY-MM.csv`, ~337k rows
+### Phase 3 — Metric Views (done)
+5 metric views in `sql/metric_views/`: `mv_payments_core`,
+`mv_payments_auth`, `mv_customer_lifecycle`, `mv_risk_operational`,
+`mv_daily_volume`. All measures use `SUM/NULLIF` patterns so they
+re-aggregate safely.
 
-### Source 5: Macro Economic Indicators — **done**
-- Schema: indicator_date, industry_segment, industry_segment_detail, mcc_category, cpi_category, retail_sales_index, consumer_spending_index, cpi_index, yoy_change_pct
-- 24 months × 7 segments with Feb–Jun 2025 divergence window (disc -10%, non-disc +5%)
-- Output: `data/seed/macro_indicators/macro_indicators.csv`
+### Phase 4 — Attrition model (done; iterated 4x)
+- `ml/notebooks/{01_feature_engineering,02_train_model,03_batch_inference}.py`.
+- **Final model**: class-weighted gradient-boosted classifier, **uncalibrated**
+  (n_estimators=120, max_depth=3, learning_rate=0.05, subsample=0.9). Mild
+  positive-class upweighting via `compute_sample_weight({0: 1.0, 1: 5.0})`
+  passed through the Pipeline as `clf__sample_weight`. Probabilities span
+  ~0–0.95; smooth middle distribution with a visible high-risk tail.
+- **Iteration history (kept in train notebook MD for context):**
+  1. Vanilla GBM (200 trees, depth 4) → bimodal pinned 0/1 distribution.
+  2. GBM + isotonic calibration → step-function plateaus (18 merchants
+     stacked at 0.76).
+  3. GBM + sigmoid calibration → smooth + good middle, but capped at
+     ~0.53 because empirical closure rate at the top is ~50%.
+  4. **Class-weighted GBM, no calibration** → middle variability preserved,
+     high-risk tail extends to ~0.95.
+- Distribution-shape metrics logged to MLflow: Brier score, p10/p50/p90
+  probability quantiles, `share_extreme` (% of scores <0.05 or >0.95).
+- Model registered in UC with `Champion` alias.
+- 17 features: 14 numeric + 3 categorical. Label: closed-within-90-days.
+  3 rule-based risk reasons attached per scored merchant.
+- **Tradeoff note:** uncalibrated probabilities are not strictly
+  interpretable as empirical closure rates — score 0.8 ≠ "80% will close".
+  In demo framing, position the score as ranking + tier signal, not as a
+  literal probability. If a buyer pushes on calibration, the iteration
+  history is the talking point: we have all three options on tap.
 
-### Smoke-test results
-- Gateway merchants not in master: **0**
-- Settlement tokens matched vs gateway: **15,683,118 / 15,683,118**
-- Batch IDs not in gateway: **0**
-- Attrition signal: declining_at_risk archetype shows ~-52% recent-30 vs prior-30 volume vs ~-30% baseline — usable demo signal
+### Phase 5 — Retention Command Center app (done)
+- `apps/retention_command_center/` — FastAPI + React + TS.
+- 4 endpoints, hand-written CSS design system (~710 lines), strip plot,
+  small multiples, sparklines, ranked merchant list with detail panel,
+  action buttons.
 
-## Next up
-- [ ] Create `payments_demo` catalog + `raw_data`/`bronze`/`silver`/`gold` schemas via DAB
-- [ ] Create managed volume under `payments_demo.raw_data` and upload seed files
-- [ ] Bronze ingestion SQL (one per source) + Auto Loader config
-- [ ] Silver transformations + `EXPECT` constraints
-- [ ] Gold aggregates
+### Phase 6 — Revenue Forecast Explorer app (done; bug fixed)
+- `apps/revenue_forecast_explorer/` — FastAPI + React + TS.
+- 2 endpoints, 24-month history + 3-month forecast chart with confidence
+  band + divergence shading, macro overlay toggle, scenario slider, top
+  movers tables.
+- **Bug fixed**: KPIs + portfolio chart + segment small multiples were
+  hanging on "Loading…" because the `/api/forecast/overview` `history`
+  query referenced `customer_health_metrics.ncr_net_revenue` (column
+  doesn't exist there). Switched to `daily_merchant_volume` JOIN
+  `merchant_profile`. Same fix applied to summary CTEs. Also: added a
+  `time.sleep(0.5)` to the SQL polling loop in both apps' `db.py` to
+  prevent CPU spin, and fixed the silent-failure path in
+  `ForecastExplorer.tsx` so an API error renders a message instead of
+  perpetual "Loading…".
 
-## Backlog
-- [ ] Metric views
-- [ ] Attrition model
-- [ ] Dashboards
-- [ ] Genie space
-- [ ] Apps
+### Phase 7 — Lakeview dashboard (done)
+One unified narrative dashboard: `NCR Voyix — Revenue & Action Center`
+(`01f140fb60d517b591c8889102d458d1`). Top metric → dissection → records
+→ recommended action. SQL-driven action priority + label CASE in the
+`ACTION_QUEUE_CTE`. Built programmatically via
+`dashboards/_build/build_dashboards.py` (idempotent: lists, updates or
+creates).
 
-## Decisions / notes
-- Target workspace: `e2-demo-field-eng.cloud.databricks.com` (DEFAULT profile)
-- Catalog: `payments_demo`
-- All pipelines SQL-only (per user direction + Daniel's SQL background)
-- Seed data window: 24 months of history
-- Merchant count: 500, with behavioral archetypes for variability
-- Landing zone: Unity Catalog **managed volume** in `payments_demo.raw_data` schema
-- File formats:
-  - **CSV** — large transactional datasets (gateway, settlements, batches) → volume
-  - **JSON** — small config/reference datasets (merchant master) → volume
-  - **Delta** — macro indicators, to simulate ingestion via Delta Sharing → table in `raw_data` schema
+### Phase 8 — Genie space (done)
+`NCR Voyix — Payments Analytics`
+(`01f14132c5491c03969fec42430835f8`). 8 tables exposed (5 metric views +
+3 supplementary gold tables), 15 sample questions, 1 general-instructions
+block (glossary, preferred-tables guidance, defaults, join hints), 6
+trusted `example_question_sqls`. Built programmatically via
+`sql/genie/_build/build_genie_space.py` (idempotent PATCH-or-POST).
 
-## Merchant archetypes (500 total)
-Distribution chosen to make the demo show both forecasting seasonality and attrition patterns:
+### Phase 9 — Demo collateral (done — this round)
+- `docs/payments_lingo.md` — primer covering interchange/MDR, the four-
+  corner model, transaction lifecycle, ISO-8583 codes, MCC/BIN/PAN/EMV,
+  risk vocabulary (hold batches, liquidated damages, attrition,
+  underwriting), pricing tiers, NCR Voyix-specific terms (Connected
+  Payments, Acquiring), the call participants, anti-patterns to avoid.
+- `docs/demo_script.md` — 9-section minute-by-minute walkthrough with
+  what-to-say, what-to-click, "so what" lines, Q&A landmines, failure-
+  mode escape hatches, pre-demo checklist.
+- `docs/architecture.md` — one-page Mermaid diagram + layer-by-layer
+  breakdown + cross-cutting concerns + tech stack table.
 
-| Archetype | % | Count | Behavior |
-|---|---|---|---|
-| Healthy growers | 25% | 125 | Steady upward trend (+0.5–2%/mo), low variance |
-| Steady performers | 25% | 125 | Flat volume, predictable patterns |
-| Seasonal — discretionary | 12% | 60 | Restaurants/retail; weekly weekend peaks, holiday spikes |
-| Seasonal — non-discretionary | 10% | 50 | Grocery/fuel; steady with mild monthly cycles |
-| Declining / churn risk | 8% | 40 | Volume declining last 60–90 days (still active — alert candidates) |
-| Churned within window | 5% | 25 | Full 3-month decline → closure pattern at various points in 24mo history |
-| New onboards | 10% | 50 | Onboarded mid-window, ramping volume |
-| High-volatility | 3% | 15 | Erratic volumes; possible fraud signal |
-| High-value whales | 2% | 10 | 10–50x typical volume; few but revenue-dominant |
+---
 
-Industry segment mix:
-- Discretionary (~55%): restaurants (MCC 5812), retail apparel (5651), entertainment (7832)
-- Non-discretionary (~45%): grocery (5411), fuel (5541), healthcare (8011), utilities (4900)
+## 2. What's still to build 🚧
 
-COVID-era divergence embedded around months 10–14 of the history window (discretionary down, non-discretionary up) to echo Daniel's example.
+### Phase 10 — Orchestration (not started)
+- `jobs/daily_refresh.yml` — runs Lakeflow Pipeline → redeploys metric
+  views → triggers `attrition_scoring` as a downstream task. Closes the
+  end-to-end loop.
+- Optional intraday monitor (every 4 hours) — refresh
+  `customer_health_metrics` + `volume_anomalies` and emit alerts on the
+  20% threshold.
 
-## Open questions
-- none — ready to start generating
+### Phase 11 — Demo rehearsal (not started)
+- End-to-end dry run on the live workspace. Confirm:
+  - Pipeline last run is green.
+  - Metric views deploy succeeds.
+  - Both apps render real data (no spinners).
+  - Dashboard action queue has rows.
+  - Genie answers the headline 3 questions correctly.
+- Time the full flow against the 40-minute target in `docs/demo_script.md`.
+
+### Phase 12 — Operational follow-throughs (deferred to post-rehearsal)
+- Refresh the Retention app from the new calibrated model. Re-run
+  `payments-demo-attrition-scoring` so the strip plot picks up the less-
+  polarized distribution. Visually confirm population is no longer pinned
+  at the extremes.
+- (Optional) DAB-register both apps as `apps:` resources in
+  `resources/app.yml` so the deploy is one `databricks bundle deploy`
+  call instead of `databricks apps deploy` per app.
+
+---
+
+## 3. Known caveats / open verification items
+
+- `AI_FORECAST()` syntax in `pipelines/gold/28_revenue_forecast.sql` was
+  fixed once already (column-name mismatch on `gross_volume_lower/upper`,
+  and a horizon-expression form change). Re-confirm on each pipeline
+  redeploy if DBR rolls forward.
+- Apps' `db.py` polling loop now sleeps 0.5s between status checks.
+  Anything more than 1–2 second total query time is likely a SQL plan
+  problem, not a polling problem.
+- Genie space title: `NCR Voyix — Payments Analytics`. Re-running
+  `build_genie_space.py` PATCHes in place. Don't change the title without
+  manually trashing the old space first.
+- Dashboard ID used by current scripts:
+  `01f140fb60d517b591c8889102d458d1`. Same idempotency note applies.
+
+---
+
+## 4. Next phase — pick one
+
+1. **Orchestration** (closes the loop; maps to "your nightly refresh
+   runs without intervention" demo line).
+2. **Rehearsal** (highest leverage if the demo is soon — surfaces real
+   issues before they land in front of Daniel).
+3. **App DAB registration** (smaller; nice-to-have but not blocking).
+
+Recommendation: **rehearse first**. Run through `docs/demo_script.md`
+top-to-bottom on the live workspace. Anything that doesn't render is a
+blocker that orchestration won't fix.

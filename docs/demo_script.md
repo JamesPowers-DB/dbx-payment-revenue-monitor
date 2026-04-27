@@ -194,13 +194,15 @@ in registry) → click into it.
 **Say**:
 > "This is a gradient-boosted classifier predicting the probability a
 > merchant closes in the next 90 days. Two things to call out. First, the
-> features are exactly the signals you and Gerald talked about — week
+> features are exactly the signals you and Gerald talked about — week-
 > over-week volume change, days since last transaction, days to contract
-> end, batches held. Not a black box. Second — and this matters for risk
-> teams — the model is **calibrated**. We wrap the GBM in isotonic
-> regression so a probability of 0.6 actually means about a 60% chance of
-> closure, not just 'ranks higher than 0.5'. Gerald's team can compare
-> scores across merchants and across days, not just rank them."
+> end, batches held. Not a black box. Second — and this matters for the
+> Retention queue — we tune the model so probabilities span the full
+> range. Most of your portfolio sits at low risk, a healthy middle band
+> of 'watch list' merchants gives Gerald's team coverage of the leading
+> indicators, and a high-risk tail above ~0.7 surfaces the names that
+> need action this week. The score is monotonic with closure likelihood —
+> use it for ranking and tier-based actions."
 
 **The "so what"**:
 > "Today the closest thing you have to this is Gerald eyeballing the
