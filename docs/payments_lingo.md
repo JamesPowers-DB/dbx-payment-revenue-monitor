@@ -167,15 +167,148 @@ In the synthetic data, `pricing_tier` is `interchange_plus`, `tiered`, or
 - **Payment Acquiring** — NCR's acquiring product. The back-end that
   clears and settles.
 - **The CP↔Acquiring join** — Daniel's holy grail. Connecting gateway data
-  (auth-side) to acquiring data (settlement-side) on a shared key (batch
-  ID / transaction token). Today these live in separate systems; he wants
-  them unified for monthly readouts. Our `gold.settled_transactions` is
-  exactly that join.
+  (auth-side) to acquiring data (settlement-side) on a shared key. Our
+  `gold.settled_transactions` does this. **The technical reality is harder
+  than the slide implies — see section 10.**
 - **The 1st-of-month spike** — network/interchange volume doubles on the
   first of every month due to recurring billing (subscriptions). Daniel
   will mention this as a "you have to handle this in any forecasting".
 
-## 10. The people on the call
+## 10. The CP↔Acquiring join — what's actually hard
+
+This is where Daniel will probe and where overselling Databricks loses the
+room. The join is the engine of the demo; you need to talk about it
+honestly.
+
+### The textbook answer (and why it doesn't work)
+
+In a clean world, the join key is the **RRN** (Retrieval Reference Number,
+ISO-8583 field 37 — a 12-char identifier the acquirer puts on the auth
+response). Both sides log it. Authorization → settlement → match. Done.
+
+Production breaks it five ways.
+
+### 10a. The wire-level identifiers were designed for chargeback dispute, not analytics
+
+- **`auth_code`** — 6 alphanumeric chars. Unique *per merchant per day per
+  issuer* — not globally. At 1000 txn/sec across 70k stores, collisions
+  wrap inside a single day. You must join on at least
+  `(MID, auth_code, transaction_date, amount, ±N-hour window)` — and the
+  window is fuzzy because of 10d below.
+- **`RRN`** — supposed to bridge the systems, but **set by whichever
+  acquirer processed the auth**. If NCR's gateway routes to a non-NCR
+  acquirer (gateway and acquiring are unbundled products at NCR), the RRN
+  comes from someone else's system and may not even land in NCR's
+  settlement file.
+- **`STAN`** (System Trace Audit Number) — recycles every 6 digits.
+  Useless for offline matching.
+
+### 10b. The cardinality between auth and settlement is not 1:1
+
+- **Partial capture** — $100 auth, $80 settlement (tip never adjusted,
+  item refunded at POS).
+- **Multi-capture / incremental capture** — hotel/rental folios have one
+  auth and many settlements.
+- **No-capture auths** — pre-auths that expire (gas pump $1 holds, hotel
+  deposits). Appear in auth, never in settlement. Naïve inner join
+  silently drops them.
+- **Force-post / voice auth** — settlement with no matching auth (POS
+  terminal degraded, fell back to phone authorization). Inner join
+  silently drops these too.
+- **Tip adjustments** in restaurants — auth $50, settlement $60.
+  Amount-based matching breaks.
+- **Reversals + re-auths** — terminal timed out, retried. Two auth
+  records map to one settlement.
+
+### 10c. The merchant identifier is not stable across systems
+
+- Acquirer **MIDs** (Merchant Identifiers) are issued per pricing tier
+  and per location. One physical store can have 4–6 MIDs.
+- Gateway uses `terminal_id` or its own internal merchant key.
+- The mapping `terminal_id → MID(s)` lives in a third system (CRM /
+  boarding) and is manually maintained. Stale mapping rows = unjoinable
+  transactions.
+
+### 10d. Time skew across the T+1 boundary
+
+Auth at 23:55 EST in a Pacific store → settlement batched at acquirer
+next calendar day → may post on T+2 to NCR's general ledger because the
+acquiring side runs on a different cutover. A `transaction_date =
+auth_date` equijoin misses these.
+
+### 10e. The currency / FX layer
+
+International transactions: auth in card-presentment currency, settlement
+in merchant settlement currency. Amount won't match without applying the
+FX rate the network used (which may not be in either source feed).
+
+### What it actually is, in one line
+
+A heuristic many-to-many join across two systems that were instrumented
+for chargeback adjudication, not analytics — with no shared correlation
+ID and an unstable merchant key.
+
+### What Databricks does and doesn't fix
+
+**Does NOT fix**: the absence of a correlation token. That has to be added
+upstream — either the gateway emits a UUID into ISO-8583 field 62
+(private-use), or NCR maintains a session token that flows through both
+Connected Payments and Acquiring systems. Until that's done, every match
+is a heuristic. **Brian Caudle is who would own that change.**
+
+**Does fix** (and worth landing in the demo):
+
+1. **Scalable heuristic match with audit trail.** The match rule lives in
+   versioned SQL, not an analyst's head. When match rates drop, you diff
+   the SQL.
+2. **Match rate as a first-class KPI.** Materialize unmatched auth and
+   unmatched settlement rows into separate gold tables; chart the match
+   rate daily. When it dips, you know a system upstream changed
+   something. *Today this is invisible.*
+3. **Tunable match window.** Streaming joins with watermarks keep the
+   match window open T+2 days, then drop unmatched into the exception
+   queue. No more "rebuild the join with a 5-day window" Excel exercise
+   on month-end.
+4. **Exception queue** — unmatched-on-either-side becomes an addressable
+   workflow. Gerald's team gets a daily list of force-posts and stranded
+   auths to reconcile. Today this is a person opening tickets in
+   Salesforce.
+5. **Lineage** — when Daniel's CFO asks "why is net revenue $X?", trace
+   any settled-transaction row back to the (auth, settlement, MID-mapping)
+   triple that produced it. Today the answer is "Daniel rebuilt the
+   Excel."
+
+### How to talk about it on the call
+
+> "This is the engine that maps your authorization data to your settlement
+> data. It is **not** that Databricks magically joins them — there's no
+> shared correlation ID on the wire today, the keys recycle, and the
+> cardinality isn't 1:1 because of partial captures, hotel-style
+> incremental captures, no-capture pre-auths, and force-posts. What it
+> does do: it puts the heuristic match rule into versioned SQL, exposes
+> the match rate as a daily metric so you see when it drops, materializes
+> the unmatched records into an exception queue Gerald can work, and
+> gives you lineage when finance asks where a number came from. The path
+> to 100% match accuracy still requires emitting a correlation token from
+> the gateway through Acquiring — that's an instrumentation change on
+> Brian's side. Databricks makes that change visible the day you ship it."
+
+That framing does three useful things: shows you understand the wire-level
+mess, sets correct expectations, and gives Brian a concrete platform-side
+win he can co-author.
+
+### What the synthetic data simulates
+
+In `gold.settled_transactions` we don't actually face most of this — the
+generators emit a clean shared `transaction_token` between gateway and
+settlements, and our pipeline joins on it. So the demo numbers are
+clean. **If asked**: the join in production is a heuristic; the synthetic
+data preserves the *shape* of the gold output (one row per settled
+transaction with auth + settlement context) without simulating the
+exception queue. Mention this if Daniel pushes — don't pretend the demo
+proves the join works at NCR scale.
+
+## 11. The people on the call
 
 - **Daniel Bathke** — Finance lead, Payments. SQL-fluent. Builds monthly
   exec readouts in Excel from CSV exports today. Believes deeply in single
@@ -192,7 +325,7 @@ In the synthetic data, `pricing_tier` is `interchange_plus`, `tiered`, or
 - **Brian Caudle** — on Koon's team. Doing the actual data migration from
   SQL Server / Oracle into Databricks.
 
-## 11. The two stories Daniel told that you should anchor every section to
+## 12. The two stories Daniel told that you should anchor every section to
 
 1. **"I build the monthly readout by hand in Excel from CSV exports."**
    This is the before-picture for everything finance-facing (UC, pipelines,
@@ -204,7 +337,7 @@ In the synthetic data, `pricing_tier` is `interchange_plus`, `tiered`, or
 If you can tie any demo screen back to one of those two stories in one
 sentence, you're on the rails.
 
-## 12. Anti-patterns — things not to say
+## 13. Anti-patterns — things not to say
 
 - ❌ "Your gateway data" → ✅ "Your Connected Payments data" (use his name for it).
 - ❌ "Card decline" → ✅ "Auth decline" or "decline at authorization".
